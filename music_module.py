@@ -149,6 +149,7 @@ async def get_stream_info(query: str, ytdlp_bin: str, allow_search: bool = True)
         return subprocess.run(
             [
                 ytdlp_bin,
+                "--force-ipv4",                    # 발급 IP와 재생 IP 불일치(403) 방지
                 "--socket-timeout", "10",          # ✅ 네트워크 대기 제한
                 "-f", "bestaudio/best",
                 "--no-playlist",
@@ -191,7 +192,7 @@ async def get_duration(url: str, ytdlp_bin: str) -> int:
     """
     def _run():
         return subprocess.run(
-            [ytdlp_bin, "--no-playlist", "--quiet",
+            [ytdlp_bin, "--force-ipv4", "--no-playlist", "--quiet",
              *_cookie_args(),                      # cookies.txt 있으면 자동 사용
              "--print", "duration", url],
             capture_output=True,
