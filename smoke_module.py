@@ -92,7 +92,6 @@ _smoke_state = {}          # guild_id -> {"names","no_reef","say_start","simple"
                            # 정지/재개를 위한 진행 위치 저장. 종료 때만 삭제됨.
                            # 이 상태가 존재하는 동안(정지 중 포함)은 음악 명령 차단.
 _smoke_ctrl_msg = {}       # guild_id -> 상태판 메시지 (버튼이 붙는 단 하나의 메시지)
-_last_names = {}           # guild_id -> 마지막에 입력한 담당자 문자열 (팝업 프리셋용)
 _view_factory = None       # setup_smoke에서 주입되는 버튼 뷰 생성자 (guild_id를 받음)
 _confirm_leave_factory = None  # 종료 확인 뷰 생성자 (music_module에서도 사용)
 
@@ -181,10 +180,7 @@ def _panel_embed(guild_id: int) -> "discord.Embed":
     no_reef = st["no_reef"]
     count_n = st.get("count_n", 0)
 
-    slot = st.get("slot", SLOT_SECONDS)
     title = f"🚬 연막 — {status}" + ("  [노리프]" if no_reef else "")
-    if slot != SLOT_SECONDS:
-        title += f"  ⏱{slot}초"
     lines = []
 
     if names:
@@ -200,23 +196,14 @@ def _panel_embed(guild_id: int) -> "discord.Embed":
             lines.append(f"지금 연막: **{active}** · 다음: {upcoming}{up_reef}")
         else:
             lines.append(f"▶️ 시작하면 **{upcoming}**{up_reef}부터 이어갑니다")
-        # 진행 통계 (몇 바퀴째, 리프 횟수)
-        stat = f"진행: {nt // n + 1}바퀴째"
-        if not no_reef:
-            stat += f" · 리프 {nt // n}회"
-        lines.append(stat)
     elif count_n:
         pos = (nt % count_n) + 1
         reef_mark = " (리프 차례)" if is_round_end(nt, count_n) and not no_reef else ""
-        lines.append(f"{count_n}명 기준 카운트 · 다음은 {pos}번째{reef_mark}")
-        stat = f"진행: {nt // count_n + 1}바퀴째"
-        if not no_reef:
-            stat += f" · 리프 {nt // count_n}회"
-        lines.append(stat)
+        lines.append(f"{count_n}명 기준 1분 카운트 · 다음은 {pos}번째{reef_mark}")
         if not running:
             lines.append("▶️ 시작하면 이어서 카운트합니다")
     else:
-        lines.append(f"{slot}초 카운트 반복 (10초 전 · 5초 카운트)")
+        lines.append("1분 카운트 반복 (10초 전 · 5초 카운트)")
         if not running:
             lines.append("▶️ 시작하면 이어서 카운트합니다")
 
@@ -382,7 +369,7 @@ async def _connect_voice(bot, ctx):
 async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
                       no_reef: bool = False, say_start: bool = True,
                       start_turn: int = 0, resume: bool = False,
-                      count_n: int = 0, slot_seconds: int = SLOT_SECONDS):
+                      count_n: int = 0):
     guild_id = ctx.guild.id
     simple = not names             # 이름 없음 -> 심플/숫자 모드
     # n: 리프 주기 계산용 인원수 (이름 모드=이름 수, 숫자 모드=count_n, 심플=0)
@@ -394,8 +381,8 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
         return
 
     # 기준 시각. 재개(start_turn>0) 시에는 이미 지난 턴만큼 과거로 당겨서
-    # "다음 교대까지 slot_seconds" 간격이 유지되도록 보정
-    t0 = loop.time() - start_turn * slot_seconds
+    # "다음 교대까지 60초" 간격이 유지되도록 보정
+    t0 = loop.time() - start_turn * SLOT_SECONDS
 
     async def sleep_until(offset: float) -> bool:
         """t0+offset 까지 대기. 정지되면 False 반환."""
@@ -432,7 +419,7 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
                 break
 
             m = k + 1                       # 다음 턴
-            base = m * slot_seconds         # 다음 교대 시각(초)
+            base = m * SLOT_SECONDS         # 다음 교대 시각(초)
 
             # 정지/재개용 진행 위치 저장 (지금 카운트 중인 대상 = 다음 사용자)
             st = _smoke_state.get(guild_id)
@@ -559,40 +546,20 @@ def setup_smoke(bot, ffmpeg_bin: str):
             return await self.channel.send(*args, **kwargs)
 
     class SmokeNameModal(discord.ui.Modal):
-        def __init__(self, no_reef: bool, guild_id: int = 0):
+        def __init__(self, no_reef: bool):
             super().__init__(title="연막 카운트 시작" + (" (노리프)" if no_reef else ""))
             self.no_reef = no_reef
             self.names_input = discord.ui.TextInput(
                 label="담당자 순서 (비우면 심플모드)",
                 placeholder="예: 붕붕,리드,주니  ·  숫자만: 3",
-                default=_last_names.get(guild_id, ""),   # 마지막 조합 자동 입력
                 required=False,
                 max_length=200,
             )
             self.add_item(self.names_input)
-            self.time_input = discord.ui.TextInput(
-                label=f"연막 시간(초) — 비우면 {SLOT_SECONDS}초",
-                placeholder=f"예: 90  (기본 {SLOT_SECONDS}초)",
-                required=False,
-                max_length=4,
-            )
-            self.add_item(self.time_input)
 
         async def on_submit(self, interaction):
             # 조용히 응답 처리 후 즉시 시작 (음성은 ##입장 때 캐싱돼 바로 나감)
             await interaction.response.defer()
-
-            # 연막 시간 파싱 (비우면 기본값)
-            slot = SLOT_SECONDS
-            raw = str(self.time_input.value or "").strip()
-            if raw:
-                if not raw.isdigit() or not (15 <= int(raw) <= 600):
-                    await interaction.followup.send(
-                        "⚠️ 연막 시간은 15~600 사이 숫자(초)로 입력해주세요.", ephemeral=True
-                    )
-                    return
-                slot = int(raw)
-
             # 새 메시지를 만들지 않고, 리프 선택 메시지가 그대로 연막 상태판으로 변신
             await _run_smoke(
                 _CtxShim(interaction),
@@ -600,7 +567,6 @@ def setup_smoke(bot, ffmpeg_bin: str):
                 no_reef=self.no_reef,
                 always_start=True,
                 panel_msg=interaction.message,
-                slot_seconds=slot,
             )
 
     def _speak_bg(guild, phrase: str, skip_if_music: bool = False):
@@ -619,12 +585,12 @@ def setup_smoke(bot, ffmpeg_bin: str):
 
         @discord.ui.button(label="O", emoji="⭕", style=discord.ButtonStyle.success)
         async def btn_reef(self, interaction, button):
-            await interaction.response.send_modal(SmokeNameModal(no_reef=False, guild_id=interaction.guild_id))
+            await interaction.response.send_modal(SmokeNameModal(no_reef=False))
             _speak_bg(interaction.guild, REEF_ON_PHRASE)
 
         @discord.ui.button(label="X", emoji="❌", style=discord.ButtonStyle.secondary)
         async def btn_noreef(self, interaction, button):
-            await interaction.response.send_modal(SmokeNameModal(no_reef=True, guild_id=interaction.guild_id))
+            await interaction.response.send_modal(SmokeNameModal(no_reef=True))
             _speak_bg(interaction.guild, REEF_OFF_PHRASE)
 
     class ModeSelectView(discord.ui.View):
@@ -699,41 +665,6 @@ def setup_smoke(bot, ffmpeg_bin: str):
         # 이름과 무관한 공통 문구(연막 시작·리프·카운트다운)를 미리 받아둬 시작 지연 제거
         asyncio.create_task(_pregenerate(_common_phrases()))
 
-    @bot.command(name="도움말")
-    async def help_cmd(ctx):
-        embed = discord.Embed(title="📌 백발봇 사용법", color=0x5865F2)
-        embed.add_field(
-            name="🎤 시작",
-            value="음성 채널에 들어간 뒤 `##입장`\n→ [🚬 연막모드] [🎵 음악모드] [👋 종료] 버튼",
-            inline=False,
-        )
-        embed.add_field(
-            name="🚬 연막모드",
-            value=(
-                "리프 알림 O/X 선택 → 팝업 입력 → 즉시 시작\n"
-                "· 이름: `붕붕,리드,주니` · 숫자: `3` · 비우면 심플\n"
-                "· 시간(초)도 조절 가능 (비우면 60초)\n"
-                "버튼: ⏪뒤로 ⏯️정지/시작 ⏩앞으로 ⏭️스킵 👋종료\n"
-                "(스킵 = 이번 차례 건너뛰고 다음 사람이 즉시 사용)"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="🎵 음악모드",
-            value=(
-                "팝업에 검색어/유튜브 링크 입력 → 재생\n"
-                "버튼: ➕추가 ⏯️일시정지 ⏭️스킵 🔁반복 👋종료 + 구간이동\n"
-                "명령어: `##재생` `##링크` `##대기열`"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="⚠️ 참고",
-            value="연막 중엔 음악 잠김 · 봇이 이상하면 우클릭→연결 끊기로 초기화",
-            inline=False,
-        )
-        await ctx.send(embed=embed)
-
     async def _leave_guild(guild, channel=None):
         """봇 퇴장 + 연막/음악 상태 전부 초기화 (명령어/종료 버튼 공용)."""
         guild_id = guild.id
@@ -804,8 +735,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
     global _confirm_leave_factory
     _confirm_leave_factory = (_CONFIRM_EMBED, ConfirmLeaveView)
 
-    async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool,
-                         panel_msg=None, slot_seconds: int = SLOT_SECONDS):
+    async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool, panel_msg=None):
         """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나).
         panel_msg: 주어지면 새 메시지 대신 그 메시지를 상태판으로 변신시킴."""
         guild_id = ctx.guild.id
@@ -848,14 +778,9 @@ def setup_smoke(bot, ffmpeg_bin: str):
             "say_start": say_start,
             "simple": simple,
             "count_n": count_n,
-            "slot": slot_seconds,
             "next_turn": 1,
             "ctx": ctx,   # 강제 퇴장 안내 메시지용
         }
-
-        # 마지막 조합 기억 (다음 팝업에 자동 입력되는 프리셋)
-        if members.strip():
-            _last_names[guild_id] = members.strip()
 
         # 음악이 재생 중이면 정지 + 대기열 비우기 + 재생판 종료 (연막 안내와 충돌 방지)
         try:
@@ -883,8 +808,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
         # 바로 시작. "연막 시작"은 ##입장 때 미리 캐싱됨(없으면 즉시 생성 ~0.5초)
         task = asyncio.create_task(
             _smoke_loop(bot, ctx, names, ffmpeg_bin, stop,
-                        no_reef=no_reef, say_start=say_start, count_n=count_n,
-                        slot_seconds=slot_seconds)
+                        no_reef=no_reef, say_start=say_start, count_n=count_n)
         )
         _smoke_tasks[guild_id] = task
 
@@ -950,22 +874,10 @@ def setup_smoke(bot, ffmpeg_bin: str):
                 no_reef=st["no_reef"], say_start=st["say_start"],
                 start_turn=st["next_turn"], resume=True,
                 count_n=st.get("count_n", 0),
-                slot_seconds=st.get("slot", SLOT_SECONDS),
             )
         )
         _smoke_tasks[guild_id] = task
         return None
-
-    async def _skip_core(guild_id: int):
-        """이번 차례 건너뛰기 (진행 중에만): 다음 사람이 지금 즉시 사용."""
-        st = _smoke_state.get(guild_id)
-        if st is None:
-            return "진행 중인 연막이 없습니다."
-        if guild_id not in _smoke_tasks:
-            return "▶️ 진행 중일 때만 스킵할 수 있어요. (정지 중엔 ⏩ 앞으로)"
-        await _cancel_timer(guild_id)
-        st["next_turn"] += 1   # 원래 다음 차례를 건너뛰고
-        return await _resume_core(guild_id)   # 그다음 사람이 즉시 사용하며 재개
 
     def _step_core(guild_id: int, delta: int):
         st = _smoke_state.get(guild_id)
@@ -1000,10 +912,6 @@ def setup_smoke(bot, ffmpeg_bin: str):
             fwd = discord.ui.Button(label="앞으로", emoji="⏩", style=discord.ButtonStyle.secondary)
             fwd.callback = self._on_forward
             self.add_item(fwd)
-
-            skip = discord.ui.Button(label="스킵", emoji="⏭️", style=discord.ButtonStyle.secondary)
-            skip.callback = self._on_skip
-            self.add_item(skip)
 
             end = discord.ui.Button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
             end.callback = self._on_end
@@ -1044,10 +952,6 @@ def setup_smoke(bot, ffmpeg_bin: str):
         async def _on_forward(self, interaction):
             t0 = time.perf_counter()
             await self._apply(interaction, _step_core(interaction.guild_id, 1), t0, "앞으로")
-
-        async def _on_skip(self, interaction):
-            t0 = time.perf_counter()
-            await self._apply(interaction, await _skip_core(interaction.guild_id), t0, "스킵")
 
         async def _on_end(self, interaction):
             # 취소하면 연막 상태판으로 복귀

@@ -31,9 +31,6 @@ queues = {}
 play_locks = {}
 current_song = {}
 player_msg = {}            # guild_id -> 재생판 메시지 (버튼이 붙는 단 하나의 메시지)
-repeat_on = set()          # 🔁 한 곡 반복이 켜진 guild_id
-_skip_once = set()         # 스킵으로 곡을 끝낸 경우 (반복 무시하고 다음 곡으로)
-_manual_restart = set()    # 시크 등 수동 재시작 중 (play_next가 끼어들지 않게)
 _view_factory = None       # setup_music에서 주입되는 버튼 뷰 생성자
 _song_modal_factory = None # setup_music에서 주입 (노래 추가 팝업 생성자, 모드 선택 UI에서 사용)
 _ytdlp_bin = None          # setup_music에서 주입 (곡 길이 백그라운드 조회용)
@@ -54,8 +51,6 @@ def _player_embed(bot, guild) -> "discord.Embed":
     if song and vc and vc.is_connected() and (vc.is_playing() or vc.is_paused()):
         paused = vc.is_paused()
         title = "⏸️ 일시정지" if paused else "🎵 재생 중"
-        if guild_id in repeat_on:
-            title += "  🔁 반복"
         color = _COLOR_PAUSED if paused else _COLOR_PLAYING
         lines = [f"**{song['title']}**"]
         if song.get("seek_offset"):
@@ -78,7 +73,7 @@ async def _refresh_player(bot, guild):
         return
     try:
         if _view_factory is not None:
-            await msg.edit(embed=_player_embed(bot, guild), view=_view_factory(guild.id))
+            await msg.edit(embed=_player_embed(bot, guild), view=_view_factory())
         else:
             await msg.edit(embed=_player_embed(bot, guild))
     except Exception:
@@ -104,7 +99,7 @@ async def _ensure_player_panel(bot, ctx):
             pass
 
     try:
-        view = _view_factory(guild_id) if _view_factory else None
+        view = _view_factory() if _view_factory else None
         player_msg[guild_id] = await ctx.send(embed=_player_embed(bot, ctx.guild), view=view)
     except Exception:
         pass
@@ -316,11 +311,6 @@ async def _start_play(ctx, bot, item, ffmpeg_bin: str, seek_seconds=0):
 async def play_next(ctx, bot, ffmpeg_bin: str):
     guild_id = ctx.guild.id
 
-    # 시크 등 수동 재시작 중이면 개입하지 않음
-    if guild_id in _manual_restart:
-        _manual_restart.discard(guild_id)
-        return
-
     # 연막 사용 중(정지 포함, ##나가기 전까지)이면 음악 모듈은 아무것도 하지 않음
     # (연막이 음악을 정지시킬 때 '곡 끝남->다음 곡/퇴장' 로직이 끼어드는 것 방지)
     try:
@@ -340,19 +330,6 @@ async def play_next(ctx, bot, ffmpeg_bin: str):
         q = _get_queue(guild_id)
 
         if voice_client.is_playing() or voice_client.is_paused():
-            return
-
-        # 🔁 한 곡 반복: 곡이 자연 종료됐고(스킵 아님) 반복이 켜져 있으면 같은 곡 재생
-        skipped = guild_id in _skip_once
-        _skip_once.discard(guild_id)
-        song = current_song.get(guild_id)
-        if guild_id in repeat_on and not skipped and song:
-            item = {
-                "title": song["title"],
-                "stream_url": song["stream_url"],
-                "webpage_url": song["webpage_url"],
-            }
-            await _start_play(ctx, bot, item, ffmpeg_bin)
             return
 
         if not q:
@@ -470,16 +447,8 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
     # 2줄: ⏪30 · ⏪10 · ⏩10 · ⏩30 (시크)
     # =========================
     class MusicControlView(discord.ui.View):
-        def __init__(self, guild_id: int = 0):
+        def __init__(self):
             super().__init__(timeout=None)
-            # 🔁 반복 버튼: 켜져 있으면 초록으로 표시
-            for child in self.children:
-                if getattr(child, "label", None) == "반복":
-                    child.style = (
-                        discord.ButtonStyle.success
-                        if guild_id in repeat_on
-                        else discord.ButtonStyle.secondary
-                    )
 
         async def interaction_check(self, interaction) -> bool:
             try:
@@ -498,8 +467,7 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
 
         async def _edit(self, interaction):
             await interaction.response.edit_message(
-                embed=_player_embed(bot, interaction.guild),
-                view=MusicControlView(interaction.guild_id),
+                embed=_player_embed(bot, interaction.guild)
             )
 
         @discord.ui.button(label="추가", emoji="➕", style=discord.ButtonStyle.primary, row=0)
@@ -525,7 +493,6 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 await interaction.response.send_message("재생 중인 곡이 없습니다.", ephemeral=True)
                 return
             await interaction.response.defer()   # 다음 곡이 시작되면 재생판이 자동 갱신됨
-            _skip_once.add(interaction.guild_id)  # 반복 켜져 있어도 스킵은 다음 곡으로
             vc.stop()
 
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger, row=0)
@@ -539,7 +506,7 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 await interaction.response.edit_message(
                     embed=confirm_embed,
                     view=confirm_view(
-                        lambda i: (_player_embed(bot, i.guild), MusicControlView(i.guild_id))
+                        lambda i: (_player_embed(bot, i.guild), MusicControlView())
                     ),
                 )
             except Exception:
@@ -584,7 +551,6 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 "stream_url": song["stream_url"],
                 "webpage_url": song["webpage_url"],
             }
-            _manual_restart.add(guild_id)   # play_next 개입 방지
             vc.stop()
             await _start_play(song["ctx"], bot, item, ffmpeg_bin, seek_seconds=new_pos)
 
@@ -603,15 +569,6 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         @discord.ui.button(label="30초", emoji="⏩", style=discord.ButtonStyle.secondary, row=1)
         async def btn_ff30(self, interaction, button):
             await self._seek(interaction, 30)
-
-        @discord.ui.button(label="반복", emoji="🔁", style=discord.ButtonStyle.secondary, row=1)
-        async def btn_repeat(self, interaction, button):
-            gid = interaction.guild_id
-            if gid in repeat_on:
-                repeat_on.discard(gid)
-            else:
-                repeat_on.add(gid)
-            await self._edit(interaction)
 
     # 모듈 레벨 헬퍼/다른 모듈에서 사용할 수 있게 주입
     global _view_factory, _ytdlp_bin, _song_modal_factory
@@ -699,7 +656,6 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
     async def skip(ctx):
         voice_client = get(bot.voice_clients, guild=ctx.guild)
         if voice_client and voice_client.is_playing():
-            _skip_once.add(ctx.guild.id)   # 반복 켜져 있어도 다음 곡으로
             voice_client.stop()
             await ctx.send("⏭️ 현재 곡을 스킵합니다.")
         else:
