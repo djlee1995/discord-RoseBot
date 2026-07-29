@@ -483,15 +483,17 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
 
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger, row=0)
         async def btn_end(self, interaction, button):
-            # 종료 확인 팝업 (본인에게만) -> 확인 시 봇 퇴장 + 전체 정리
+            # 재생판이 그 자리에서 확인 화면으로 바뀜 (취소하면 재생판 복귀)
             try:
                 from smoke_module import _confirm_leave_factory
                 if _confirm_leave_factory is None:
                     raise RuntimeError
-                await interaction.response.send_message(
-                    "정말 종료할까요? 봇이 음성 채널에서 나갑니다.",
-                    view=_confirm_leave_factory(),
-                    ephemeral=True,
+                confirm_embed, confirm_view = _confirm_leave_factory
+                await interaction.response.edit_message(
+                    embed=confirm_embed,
+                    view=confirm_view(
+                        lambda i: (_player_embed(bot, i.guild), MusicControlView())
+                    ),
                 )
             except Exception:
                 # 폴백: 확인 없이 정지+퇴장

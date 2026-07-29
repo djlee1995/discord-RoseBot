@@ -19,7 +19,7 @@ from discord.utils import get
 #        + 공통 음성(연막 시작/리프/카운트다운 등) 미리 캐싱해 시작 지연 제거
 #
 #   ##나가기
-#     -> "여러분 고생했습니다" 음성 안내 후 퇴장
+#     -> 봇 퇴장 (연막/음악 상태 전부 초기화)
 #        진행 중인 연막 타이머와 저장된 진행상태(재개 위치)도 함께 초기화
 #
 #   ##연막 A,B,C                    ※ ##입장 먼저 필수
@@ -80,7 +80,6 @@ def _common_phrases():
         MUSIC_MODE_PHRASE,
         "연막 시작",
         "리프 돌려주세요",
-        "여러분 고생했습니다",
         DENY_PHRASE,
         f"연막 {WARN2_BEFORE}초 전",
     ]
@@ -637,7 +636,18 @@ def setup_smoke(bot, ffmpeg_bin: str):
 
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
         async def btn_end(self, interaction, button):
-            await _ask_leave(interaction)
+            # 취소하면 모드 선택 화면으로 복귀
+            await _ask_leave(
+                interaction,
+                lambda i: (
+                    discord.Embed(
+                        title="🎛️ 모드 선택",
+                        description="아래에서 모드를 선택하세요.",
+                        color=0x5865F2,
+                    ),
+                    ModeSelectView(),
+                ),
+            )
 
     @bot.command(name="입장")
     async def join(ctx):
@@ -681,15 +691,13 @@ def setup_smoke(bot, ffmpeg_bin: str):
 
         voice_client = get(bot.voice_clients, guild=guild)
         if voice_client and voice_client.is_connected():
-            # 나가기 전에 "여러분 고생했습니다" 음성 안내
-            await _speak(voice_client, "여러분 고생했습니다", ffmpeg_bin)
             try:
                 await voice_client.disconnect()
             except Exception:
                 pass
             if channel:
                 try:
-                    await channel.send("👋 여러분 고생했습니다! 음성 채널에서 나갔습니다.")
+                    await channel.send("👋 음성 채널에서 나갔습니다.")
                 except Exception:
                     pass
         elif channel:
@@ -699,30 +707,41 @@ def setup_smoke(bot, ffmpeg_bin: str):
                 pass
 
     class ConfirmLeaveView(discord.ui.View):
-        """종료 확인 팝업: [👋 종료] [취소]"""
-        def __init__(self):
-            super().__init__(timeout=60)
+        """종료 확인: 패널 메시지가 그 자리에서 확인 화면으로 바뀜 (O/X 방식).
+        restore: 취소 시 원래 패널로 되돌리는 함수 interaction -> (embed, view)"""
+        def __init__(self, restore):
+            super().__init__(timeout=None)
+            self.restore = restore
 
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
         async def btn_yes(self, interaction, button):
-            await interaction.response.edit_message(content="👋 종료합니다...", view=None)
-            await _leave_guild(interaction.guild, channel=interaction.channel)
+            await interaction.response.edit_message(
+                embed=discord.Embed(title="👋 종료했습니다.", color=_COLOR_ENDED),
+                view=None,
+            )
+            # 확인 메시지가 곧 안내라 별도 채팅 메시지는 안 보냄 (channel=None)
+            await _leave_guild(interaction.guild, channel=None)
 
         @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary)
         async def btn_no(self, interaction, button):
-            await interaction.response.edit_message(content="취소했습니다.", view=None)
+            embed, view = self.restore(interaction)
+            await interaction.response.edit_message(embed=embed, view=view)
 
-    async def _ask_leave(interaction):
-        """어느 패널에서든 종료 버튼 -> 본인에게만 확인 팝업."""
-        await interaction.response.send_message(
-            "정말 종료할까요? 봇이 음성 채널에서 나갑니다.",
-            view=ConfirmLeaveView(),
-            ephemeral=True,
+    _CONFIRM_EMBED = discord.Embed(
+        title="👋 정말 종료할까요?",
+        description="봇이 음성 채널에서 나갑니다.",
+        color=0xDA373C,
+    )
+
+    async def _ask_leave(interaction, restore):
+        """어느 패널에서든 종료 버튼 -> 그 메시지가 확인 화면으로 바뀜."""
+        await interaction.response.edit_message(
+            embed=_CONFIRM_EMBED, view=ConfirmLeaveView(restore)
         )
 
-    # music_module의 종료 버튼에서도 사용할 수 있게 주입
+    # music_module의 종료 버튼에서도 사용할 수 있게 주입 (확인 임베드, 확인 뷰)
     global _confirm_leave_factory
-    _confirm_leave_factory = ConfirmLeaveView
+    _confirm_leave_factory = (_CONFIRM_EMBED, ConfirmLeaveView)
 
     @bot.command(name="나가기")
     async def leave(ctx):
@@ -936,7 +955,11 @@ def setup_smoke(bot, ffmpeg_bin: str):
             await self._apply(interaction, _step_core(interaction.guild_id, 1), t0, "앞으로")
 
         async def _on_end(self, interaction):
-            await _ask_leave(interaction)
+            # 취소하면 연막 상태판으로 복귀
+            await _ask_leave(
+                interaction,
+                lambda i: (_panel_embed(i.guild_id), SmokeControlView(i.guild_id)),
+            )
 
     # 모듈 레벨 _refresh_panel에서 토글 라벨을 갱신할 수 있게 주입
     global _view_factory
