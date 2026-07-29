@@ -67,12 +67,15 @@ def _player_embed(bot, guild) -> "discord.Embed":
 
 
 async def _refresh_player(bot, guild):
-    """재생판 내용만 갱신 (새 메시지 없음)."""
+    """재생판 갱신 (새 메시지 없음). 다른 메시지가 변신한 경우 대비해 버튼도 갱신."""
     msg = player_msg.get(guild.id)
     if msg is None:
         return
     try:
-        await msg.edit(embed=_player_embed(bot, guild))
+        if _view_factory is not None:
+            await msg.edit(embed=_player_embed(bot, guild), view=_view_factory())
+        else:
+            await msg.edit(embed=_player_embed(bot, guild))
     except Exception:
         pass
 
@@ -395,6 +398,13 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
             # 검색은 수 초 걸릴 수 있으니 '생각 중' 표시 (본인에게만)
             await interaction.response.defer(ephemeral=True, thinking=True)
 
+            # 재생판이 아직 없으면, 팝업을 연 메시지(모드 선택 등)를 재생판으로 변신시킴
+            # (아래에 새 메시지가 쌓이는 것 방지)
+            adopted = False
+            if player_msg.get(guild_id) is None and interaction.message is not None:
+                player_msg[guild_id] = interaction.message
+                adopted = True
+
             try:
                 stream_url, title, original_url = await get_stream_info(
                     query, ytdlp_bin, allow_search=True
@@ -426,6 +436,9 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 else:
                     await _ensure_player_panel(bot, shim)
             except Exception as e:
+                # 변신 예약했던 메시지는 원복 (모드 선택 버튼 유지)
+                if adopted:
+                    player_msg.pop(guild_id, None)
                 await interaction.followup.send(f"⚠️ 오류 발생: {e}", ephemeral=True)
 
     # =========================

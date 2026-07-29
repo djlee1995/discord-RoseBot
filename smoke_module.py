@@ -560,20 +560,13 @@ def setup_smoke(bot, ffmpeg_bin: str):
         async def on_submit(self, interaction):
             # 조용히 응답 처리 후 즉시 시작 (음성은 ##입장 때 캐싱돼 바로 나감)
             await interaction.response.defer()
-
-            # 리프 선택 메시지 정리는 백그라운드로 (시작 지연 없음)
-            async def _cleanup(msg=interaction.message):
-                try:
-                    await msg.delete()
-                except Exception:
-                    pass
-            asyncio.create_task(_cleanup())
-
+            # 새 메시지를 만들지 않고, 리프 선택 메시지가 그대로 연막 상태판으로 변신
             await _run_smoke(
                 _CtxShim(interaction),
                 str(self.names_input.value or ""),
                 no_reef=self.no_reef,
                 always_start=True,
+                panel_msg=interaction.message,
             )
 
     def _speak_bg(guild, phrase: str, skip_if_music: bool = False):
@@ -742,8 +735,9 @@ def setup_smoke(bot, ffmpeg_bin: str):
     global _confirm_leave_factory
     _confirm_leave_factory = (_CONFIRM_EMBED, ConfirmLeaveView)
 
-    async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool):
-        """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나)."""
+    async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool, panel_msg=None):
+        """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나).
+        panel_msg: 주어지면 새 메시지 대신 그 메시지를 상태판으로 변신시킴."""
         guild_id = ctx.guild.id
 
         # 담당자 파싱: 콤마/공백 혼용 허용
@@ -818,8 +812,18 @@ def setup_smoke(bot, ffmpeg_bin: str):
         )
         _smoke_tasks[guild_id] = task
 
-        # 상태판 메시지 하나만 띄움 (이후 모든 조작은 이 메시지가 수정되며 반영)
-        ctrl = await ctx.send(embed=_panel_embed(guild_id), view=SmokeControlView(guild_id))
+        # 상태판: panel_msg가 있으면 그 메시지를 변신시키고, 없으면 새로 띄움
+        ctrl = None
+        if panel_msg is not None:
+            try:
+                await panel_msg.edit(
+                    embed=_panel_embed(guild_id), view=SmokeControlView(guild_id)
+                )
+                ctrl = panel_msg
+            except Exception:
+                ctrl = None
+        if ctrl is None:
+            ctrl = await ctx.send(embed=_panel_embed(guild_id), view=SmokeControlView(guild_id))
         _smoke_ctrl_msg[guild_id] = ctrl
 
         # 이름별 대사 등 나머지는 백그라운드로 미리 생성 (다음 안내는 최소 40초 뒤)
