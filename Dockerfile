@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm AS ffmpeg_downloader
+FROM python:3.14-slim-bookworm AS ffmpeg_downloader
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xz-utils \
@@ -12,7 +12,7 @@ RUN curl -L -o ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-re
   && mv ffmpeg-*-amd64-static/ffprobe /usr/local/bin/ffprobe \
   && chmod +x /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
 
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
