@@ -17,6 +17,11 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
+# libopus: 디스코드 음성 인코딩에 필수 (없으면 소리가 안 나감)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libopus0 \
+  && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=ffmpeg_downloader /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg

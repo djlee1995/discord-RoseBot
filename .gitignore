@@ -1,0 +1,19 @@
+# 가상환경 / 캐시
+venv314/
+__pycache__/
+*.pyc
+
+# IDE
+.idea/
+
+# 빌드 산출물 (exe 관련 - 클라우드 배포에 불필요)
+build/
+dist/
+
+# 대용량 바이너리 (윈도우 exe 실행용 - 리눅스 배포는 Dockerfile이 설치함)
+ffmpeg.exe
+yt-dlp.exe
+opus.dll
+
+# 주의: cookies.txt 는 일부러 제외하지 않음
+# (Private 저장소 전제. 클라우드 배포 시 유튜브 차단 우회용으로 커밋해야 함)

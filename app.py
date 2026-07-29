@@ -6,12 +6,23 @@ import shutil
 import discord
 from discord.ext import commands
 from music_module import setup_music
+from smoke_module import setup_smoke
 
 import socket, os, random
 
-if os.getenv("DISCORD_DEBUG") == "1":
-    import logging
-    logging.basicConfig(level=logging.DEBUG)
+import logging
+
+# 로그 정리: 기본은 조용하게(WARNING), DISCORD_DEBUG=1 일 때만 상세 로그
+_DEBUG = os.getenv("DISCORD_DEBUG") == "1"
+logging.basicConfig(level=logging.DEBUG if _DEBUG else logging.INFO)
+if not _DEBUG:
+    # gTTS/urllib3/디스코드 재생·연결 관련 시끄러운 로그 끄기
+    for _noisy in (
+        "gtts", "urllib3", "requests",
+        "discord.player", "discord.voice_state",
+        "discord.gateway", "discord.client",
+    ):
+        logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 def stun_udp_test(host="stun.l.google.com", port=19302, timeout=3):
     # STUN Binding Request (RFC5389) 최소 패킷
@@ -124,6 +135,9 @@ bot = commands.Bot(command_prefix="##", intents=intents)
 # 음악 커맨드 등록 (FFMPEG/YTDLP 경로를 모듈에 전달)
 setup_music(bot, ffmpeg_bin=FFMPEG_BIN, ytdlp_bin=YTDLP_BIN)
 
+# 연막(스모크) 로테이션 타이머 커맨드 등록
+setup_smoke(bot, ffmpeg_bin=FFMPEG_BIN)
+
 # =========================
 # 이벤트 핸들러
 # =========================
@@ -137,6 +151,14 @@ async def on_resumed():
 
 @bot.event
 async def on_command_error(ctx, error):
+    # 없는 명령어(오타 등)는 조용히 무시
+    if isinstance(error, commands.CommandNotFound):
+        return
+
+    # 체크 실패(연막 중 음악 차단, 주인 전용 거부 등)는 이미 안내를 보냈으므로 조용히
+    if isinstance(error, commands.CheckFailure):
+        return
+
     if isinstance(error, commands.MissingPermissions):
         await ctx.send("❌ 이 명령어를 실행하려면 관리자 권한이 필요합니다.")
         return
@@ -171,4 +193,4 @@ if __name__ == "__main__":
     if not token:
         raise RuntimeError("DISCORD_TOKEN 환경변수가 없습니다. (Cloudtype Secret에 등록하세요)")
 
-    bot.run(token)
+    bot.run(token, log_handler=None)

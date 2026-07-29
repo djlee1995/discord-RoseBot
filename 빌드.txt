@@ -1,0 +1,3 @@
+pyinstaller --onefile --console --icon=img.ico --add-binary "ffmpeg.exe;." --add-binary "opus.dll;." --collect-all nacl --collect-all cffi app.py
+
+pyinstaller --onefile --console --icon=img.ico --add-binary "ffmpeg.exe;." --add-binary "opus.dll;." --collect-all nacl --collect-all cffi --collect-all edge_tts --collect-all certifi --collect-all davey app.py
