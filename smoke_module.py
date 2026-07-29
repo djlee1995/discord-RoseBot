@@ -18,8 +18,7 @@ from discord.utils import get
 #     -> 명령 친 사람이 있는 음성 채널에 봇 입장
 #        + 공통 음성(연막 시작/리프/카운트다운 등) 미리 캐싱해 시작 지연 제거
 #
-#   ##나가기
-#     -> 봇 퇴장 (연막/음악 상태 전부 초기화)
+#   퇴장은 각 패널의 [👋 종료] 버튼으로 (확인 화면 거쳐 퇴장, 상태 전부 초기화)
 #        진행 중인 연막 타이머와 저장된 진행상태(재개 위치)도 함께 초기화
 #
 #   ##연막 A,B,C                    ※ ##입장 먼저 필수
@@ -50,7 +49,7 @@ from discord.utils import get
 # ■ 권한
 #   연막 계열 명령어는 OWNER_USERNAMES(주인)만 사용 가능.
 #   다른 사람이 치면 채팅+음성으로 "주니대장님만 사용가능합니다" 안내.
-#   ##입장/##나가기와 음악 명령어(music_module)는 제한 없음.
+#   ##입장/버튼/음악 명령어(music_module)는 제한 없음.
 #
 # ■ 기타
 #   - 알림 음성: edge-tts(여성 ko-KR-SunHiNeural)로 생성, ffmpeg로 재생 (인터넷 필요)
@@ -90,7 +89,7 @@ def _common_phrases():
 _smoke_tasks = {}          # guild_id -> asyncio.Task (실행 중일 때만)
 _smoke_stop = {}           # guild_id -> asyncio.Event
 _smoke_state = {}          # guild_id -> {"names","no_reef","say_start","simple","next_turn"}
-                           # 정지/재개를 위한 진행 위치 저장. ##나가기 때만 삭제됨.
+                           # 정지/재개를 위한 진행 위치 저장. 종료 때만 삭제됨.
                            # 이 상태가 존재하는 동안(정지 중 포함)은 음악 명령 차단.
 _smoke_ctrl_msg = {}       # guild_id -> 상태판 메시지 (버튼이 붙는 단 하나의 메시지)
 _view_factory = None       # setup_smoke에서 주입되는 버튼 뷰 생성자 (guild_id를 받음)
@@ -479,7 +478,7 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
             _smoke_tasks.pop(guild_id, None)
         if _smoke_stop.get(guild_id) is stop:
             _smoke_stop.pop(guild_id, None)
-        # 음성 채널 퇴장은 ##나가기 명령에서 처리 (여기서는 유지)
+        # 음성 채널 퇴장은 종료 버튼에서 처리 (여기서는 유지)
 
 
 # =========================
@@ -499,7 +498,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
         if before.channel is None or after.channel is not None:
             return  # 입장/이동은 무시, 퇴장만 처리
         guild_id = before.channel.guild.id
-        # ##나가기로 정상 퇴장한 경우엔 이미 정리돼 있어 아무것도 안 함
+        # 종료 버튼으로 정상 퇴장한 경우엔 이미 정리돼 있어 아무것도 안 함
         if guild_id not in _smoke_state and guild_id not in _smoke_tasks:
             return
         _smoke_state.pop(guild_id, None)
@@ -515,7 +514,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
             and ctx.guild is not None
             and ctx.guild.id in _smoke_state
         ):
-            await ctx.send("🚫 연막 사용 중에는 음악 명령을 사용할 수 없습니다. (`##나가기` 후 이용)")
+            await ctx.send("🚫 연막 사용 중에는 음악 명령을 사용할 수 없습니다. (👋 종료 후 이용)")
             return False
         return True
 
@@ -655,7 +654,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
         if ctx.guild.id in _smoke_state:
             vc = get(bot.voice_clients, guild=ctx.guild)
             if vc and vc.is_connected():
-                await ctx.send("🚫 연막 사용 중이라 이동할 수 없습니다. (`##나가기` 후 이용)")
+                await ctx.send("🚫 연막 사용 중이라 이동할 수 없습니다. (👋 종료 후 이용)")
                 return
 
         voice_client = await _connect_voice(bot, ctx)
@@ -743,10 +742,6 @@ def setup_smoke(bot, ffmpeg_bin: str):
     global _confirm_leave_factory
     _confirm_leave_factory = (_CONFIRM_EMBED, ConfirmLeaveView)
 
-    @bot.command(name="나가기")
-    async def leave(ctx):
-        await _leave_guild(ctx.guild, channel=ctx.channel)
-
     async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool):
         """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나)."""
         guild_id = ctx.guild.id
@@ -782,7 +777,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
         say_start = always_start or (not simple)
 
         # 진행상태를 먼저 저장 → 이 순간부터 음악 명령/자동 다음곡 전부 차단됨
-        # (##나가기 전까지 유지. 정지 중에도 음악 금지)
+        # (종료 전까지 유지. 정지 중에도 음악 금지)
         _smoke_state[guild_id] = {
             "names": names,
             "no_reef": no_reef,
