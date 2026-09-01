@@ -37,6 +37,11 @@ from discord.utils import get
 #     -> ##연막과 동일하되 "리프 돌려주세요" 안내만 생략
 #        이름 없이 쓰면 심플 모드 + 시작 시 "연막 시작" 안내
 #
+#   🛡️ 위협모드 (모드 선택 버튼 -> 팔라딘 이름 입력)
+#     -> "위협 시작" 안내 후, 1분마다 "{이름}님 위협써야해요" 음성 알림만 반복
+#        (10초 전 / 5초 카운트다운 없음. 순수 알림용)
+#        상태판 버튼은 ▶️/⏸️ 와 👋 종료만 표시 (순서 조정 불필요)
+#
 #   조작(정지/시작/뒤로/앞으로)은 명령어 없이 전부 "상태판" 버튼으로:
 #     ##연막 시작 시 상태판 메시지 하나가 뜨고, 모든 조작은 이 메시지가
 #     즉시 수정되며 반영됨 (⏪ 뒤로 · ▶️ 시작 · ⏸️ 정지 · ⏩ 앞으로)
@@ -77,6 +82,8 @@ def _common_phrases():
         REEF_ON_PHRASE,
         REEF_OFF_PHRASE,
         MUSIC_MODE_PHRASE,
+        THREAT_ASK_PHRASE,
+        THREAT_START_PHRASE,
         "연막 시작",
         "리프 돌려주세요",
         DENY_PHRASE,
@@ -123,6 +130,10 @@ SMOKE_MODE_PHRASE = "연막모드를 설정했습니다. 리프 알림 여부를
 REEF_ON_PHRASE = "리프 알림을 켰습니다. 담당자 순서를 입력해주세요"
 REEF_OFF_PHRASE = "리프 알림을 껐습니다. 담당자 순서를 입력해주세요"
 MUSIC_MODE_PHRASE = "음악모드를 설정했습니다. 노래 제목이나 링크를 입력해주세요"
+# 위협모드 (팔라딘 1명, 1분마다 호출 알림만)
+THREAT_ASK_PHRASE = "팔라딘 입력해주세요"
+THREAT_START_PHRASE = "위협 시작"
+THREAT_SUFFIX = "님 위협써야해요"
 
 
 def _is_owner_user_obj(user) -> bool:
@@ -179,6 +190,18 @@ def _panel_embed(guild_id: int) -> "discord.Embed":
     nt = st["next_turn"]
     no_reef = st["no_reef"]
     count_n = st.get("count_n", 0)
+
+    # 위협모드: 팔라딘 1명, 1분마다 호출 알림만
+    threat = st.get("threat")
+    if threat:
+        lines = [f"팔라딘: **{threat}**", f'1분마다 "{threat}{THREAT_SUFFIX}" 알림']
+        if not running:
+            lines.append("▶️ 시작하면 이어서 알립니다")
+        return discord.Embed(
+            title=f"🛡️ 위협 — {status}",
+            description="\n".join(lines),
+            color=_COLOR_RUNNING if running else _COLOR_PAUSED,
+        )
 
     title = f"🚬 연막 — {status}" + ("  [노리프]" if no_reef else "")
     lines = []
@@ -369,7 +392,7 @@ async def _connect_voice(bot, ctx):
 async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
                       no_reef: bool = False, say_start: bool = True,
                       start_turn: int = 0, resume: bool = False,
-                      count_n: int = 0):
+                      count_n: int = 0, threat_name: str = ""):
     guild_id = ctx.guild.id
     simple = not names             # 이름 없음 -> 심플/숫자 모드
     # n: 리프 주기 계산용 인원수 (이름 모드=이름 수, 숫자 모드=count_n, 심플=0)
@@ -396,7 +419,10 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
 
     try:
         # 시작/재개 처리
-        if resume:
+        if threat_name:
+            # 위협모드: 시작/재개 모두 "위협 시작"만 안내 (호출은 1분 뒤부터)
+            await _speak(voice_client, THREAT_START_PHRASE, ffmpeg_bin)
+        elif resume:
             if not simple:
                 # 재개: 정지했던 지점의 다음 담당자가 즉시 사용 ("{이름} 연막 시작")
                 person = rotation_person(start_turn, names)
@@ -427,6 +453,14 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
                 st["next_turn"] = m
                 # 상태판 갱신 (지금 연막/다음 차례 표시)
                 asyncio.create_task(_refresh_panel(guild_id))
+
+            # 위협모드: 10초 전/카운트다운 없이 1분마다 호출 알림만
+            if threat_name:
+                if not await sleep_until(base):
+                    break
+                await _speak(voice_client, f"{threat_name}{THREAT_SUFFIX}", ffmpeg_bin)
+                k = m
+                continue
 
             # 안내 문구: 이름 있으면 "{이름} 연막", 없으면 "연막"
             if simple:
@@ -569,6 +603,26 @@ def setup_smoke(bot, ffmpeg_bin: str):
                 panel_msg=interaction.message,
             )
 
+    class ThreatModal(discord.ui.Modal):
+        """위협모드: 팔라딘 이름 입력 -> 1분마다 호출 알림."""
+        def __init__(self):
+            super().__init__(title="위협 알림 시작")
+            self.name_input = discord.ui.TextInput(
+                label="팔라딘 이름",
+                placeholder="예: 붕붕",
+                required=True,
+                max_length=50,
+            )
+            self.add_item(self.name_input)
+
+        async def on_submit(self, interaction):
+            await interaction.response.defer()
+            await _run_threat(
+                _CtxShim(interaction),
+                str(self.name_input.value).strip(),
+                panel_msg=interaction.message,
+            )
+
     def _speak_bg(guild, phrase: str, skip_if_music: bool = False):
         """음성 안내를 백그라운드로 재생 (버튼 응답을 막지 않음)."""
         vc = get(bot.voice_clients, guild=guild)
@@ -606,6 +660,11 @@ def setup_smoke(bot, ffmpeg_bin: str):
             )
             await interaction.response.edit_message(embed=embed, view=ReefChoiceView())
             _speak_bg(interaction.guild, SMOKE_MODE_PHRASE)
+
+        @discord.ui.button(label="위협모드", emoji="🛡️", style=discord.ButtonStyle.secondary)
+        async def btn_threat_mode(self, interaction, button):
+            await interaction.response.send_modal(ThreatModal())
+            _speak_bg(interaction.guild, THREAT_ASK_PHRASE)
 
         @discord.ui.button(label="음악모드", emoji="🎵", style=discord.ButtonStyle.primary)
         async def btn_music_mode(self, interaction, button):
@@ -734,6 +793,70 @@ def setup_smoke(bot, ffmpeg_bin: str):
     # music_module의 종료 버튼에서도 사용할 수 있게 주입 (확인 임베드, 확인 뷰)
     global _confirm_leave_factory
     _confirm_leave_factory = (_CONFIRM_EMBED, ConfirmLeaveView)
+
+    async def _run_threat(ctx, name: str, panel_msg=None):
+        """위협모드 시작: 팔라딘 1명, 1분마다 '{이름}님 위협써야해요' 알림."""
+        guild_id = ctx.guild.id
+        if not name:
+            await ctx.send("⚠️ 팔라딘 이름을 입력해주세요.")
+            return
+
+        # 실수 방지: ##입장 먼저 (자동 입장 없음)
+        voice_client = get(bot.voice_clients, guild=ctx.guild)
+        if voice_client is None or not voice_client.is_connected():
+            await ctx.send("⚠️ 먼저 `##입장`으로 봇을 음성 채널에 입장시켜 주세요.")
+            return
+
+        await _cancel_timer(guild_id)
+
+        _smoke_state[guild_id] = {
+            "names": [],
+            "no_reef": True,
+            "say_start": True,
+            "simple": True,
+            "count_n": 0,
+            "threat": name,     # 위협모드 표시 (팔라딘 이름)
+            "next_turn": 1,
+            "ctx": ctx,
+        }
+
+        # 음악이 재생 중이면 정지 + 대기열 비우기 + 재생판 종료
+        try:
+            import music_module
+            if music_module.queues.get(guild_id):
+                music_module.queues[guild_id].clear()
+            music_module.current_song.pop(guild_id, None)
+            await music_module._finalize_player(guild_id, "🛡️ 위협 시작으로 음악을 정지했습니다.")
+        except Exception:
+            pass
+        if voice_client.is_playing() or voice_client.is_paused():
+            voice_client.stop()
+
+        await _finalize_panel(guild_id)
+
+        stop = asyncio.Event()
+        _smoke_stop[guild_id] = stop
+        task = asyncio.create_task(
+            _smoke_loop(bot, ctx, [], ffmpeg_bin, stop, threat_name=name)
+        )
+        _smoke_tasks[guild_id] = task
+
+        # 상태판: 모드 선택 메시지를 그 자리에서 변신
+        ctrl = None
+        if panel_msg is not None:
+            try:
+                await panel_msg.edit(
+                    embed=_panel_embed(guild_id), view=SmokeControlView(guild_id)
+                )
+                ctrl = panel_msg
+            except Exception:
+                ctrl = None
+        if ctrl is None:
+            ctrl = await ctx.send(embed=_panel_embed(guild_id), view=SmokeControlView(guild_id))
+        _smoke_ctrl_msg[guild_id] = ctrl
+
+        # 호출 문구는 1분 뒤에 필요 -> 백그라운드로 미리 생성
+        asyncio.create_task(_pregenerate([f"{name}{THREAT_SUFFIX}"]))
 
     async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool, panel_msg=None):
         """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나).
@@ -874,6 +997,7 @@ def setup_smoke(bot, ffmpeg_bin: str):
                 no_reef=st["no_reef"], say_start=st["say_start"],
                 start_turn=st["next_turn"], resume=True,
                 count_n=st.get("count_n", 0),
+                threat_name=st.get("threat", ""),
             )
         )
         _smoke_tasks[guild_id] = task
@@ -896,10 +1020,13 @@ def setup_smoke(bot, ffmpeg_bin: str):
         def __init__(self, guild_id: int):
             super().__init__(timeout=None)
             running = guild_id in _smoke_tasks
+            # 위협모드는 팔라딘 1명이라 순서 조정(뒤로/앞으로)이 필요 없음
+            is_threat = bool((_smoke_state.get(guild_id) or {}).get("threat"))
 
-            back = discord.ui.Button(label="뒤로", emoji="⏪", style=discord.ButtonStyle.secondary)
-            back.callback = self._on_back
-            self.add_item(back)
+            if not is_threat:
+                back = discord.ui.Button(label="뒤로", emoji="⏪", style=discord.ButtonStyle.secondary)
+                back.callback = self._on_back
+                self.add_item(back)
 
             # 상태에 따라 라벨/색이 바뀌는 토글 버튼
             if running:
@@ -909,9 +1036,10 @@ def setup_smoke(bot, ffmpeg_bin: str):
             toggle.callback = self._on_toggle
             self.add_item(toggle)
 
-            fwd = discord.ui.Button(label="앞으로", emoji="⏩", style=discord.ButtonStyle.secondary)
-            fwd.callback = self._on_forward
-            self.add_item(fwd)
+            if not is_threat:
+                fwd = discord.ui.Button(label="앞으로", emoji="⏩", style=discord.ButtonStyle.secondary)
+                fwd.callback = self._on_forward
+                self.add_item(fwd)
 
             end = discord.ui.Button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
             end.callback = self._on_end
