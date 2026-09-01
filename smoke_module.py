@@ -135,6 +135,32 @@ THREAT_ASK_PHRASE = "팔라딘 입력해주세요"
 THREAT_START_PHRASE = "위협 시작"
 THREAT_SUFFIX = "님 위협써야해요"
 
+# 특정 이름 전용 놀리기 버전 (첫 호출은 정상, 2회차부터 아래 문구를 순서대로 순환)
+# 다른 사람도 추가하려면 "이름": [문구, ...] 형태로 넣으면 됨
+THREAT_TEASES = {
+    "작슨": [
+        "작슨아 위협써라",
+        "작슨아 위협 좀 쓰라고 병슨아",
+        "작슨아 위협 안 쓰고 뭐해?",
+        "작슨아 위협 빨리 돌려라",
+        "답답하네 작슨아 아직도 안 했어?",
+        "작슨아 자니? 위협 쓸 시간이야",
+        "작슨아 위협 쓰라고 몇 번을 말해",
+        "또 까먹었지 작슨아? 위협 써",
+        "작슨아 손가락 어디 갔어? 위협 눌러",
+        "작슨아 위협 안 쓰면 우리 다 죽는다",
+    ],
+}
+
+
+def _threat_phrase(name: str, call_no: int) -> str:
+    """위협 호출 문구. call_no는 1부터.
+    1회차는 기본 안내, 2회차부터 놀리기 버전이 있으면 순서대로 순환."""
+    teases = THREAT_TEASES.get(name.strip())
+    if teases and call_no >= 2:
+        return teases[(call_no - 2) % len(teases)]
+    return f"{name}{THREAT_SUFFIX}"
+
 
 def _is_owner_user_obj(user) -> bool:
     """유저 객체 기반 주인 확인 (DM 컨트롤에서 사용)."""
@@ -194,7 +220,11 @@ def _panel_embed(guild_id: int) -> "discord.Embed":
     # 위협모드: 팔라딘 1명, 1분마다 호출 알림만
     threat = st.get("threat")
     if threat:
-        lines = [f"팔라딘: **{threat}**", f'1분마다 "{threat}{THREAT_SUFFIX}" 알림']
+        lines = [f"팔라딘: **{threat}**"]
+        if THREAT_TEASES.get(threat.strip()):
+            lines.append("1분마다 알림 (특별 버전 😈)")
+        else:
+            lines.append(f'1분마다 "{threat}{THREAT_SUFFIX}" 알림')
         if not running:
             lines.append("▶️ 시작하면 이어서 알립니다")
         return discord.Embed(
@@ -458,7 +488,7 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
             if threat_name:
                 if not await sleep_until(base):
                     break
-                await _speak(voice_client, f"{threat_name}{THREAT_SUFFIX}", ffmpeg_bin)
+                await _speak(voice_client, _threat_phrase(threat_name, m), ffmpeg_bin)
                 k = m
                 continue
 
@@ -855,8 +885,9 @@ def setup_smoke(bot, ffmpeg_bin: str):
             ctrl = await ctx.send(embed=_panel_embed(guild_id), view=SmokeControlView(guild_id))
         _smoke_ctrl_msg[guild_id] = ctrl
 
-        # 호출 문구는 1분 뒤에 필요 -> 백그라운드로 미리 생성
-        asyncio.create_task(_pregenerate([f"{name}{THREAT_SUFFIX}"]))
+        # 호출 문구는 1분 뒤에 필요 -> 백그라운드로 미리 생성 (놀리기 버전 포함)
+        phrases = [f"{name}{THREAT_SUFFIX}"] + THREAT_TEASES.get(name.strip(), [])
+        asyncio.create_task(_pregenerate(phrases))
 
     async def _run_smoke(ctx, members: str, no_reef: bool, always_start: bool, panel_msg=None):
         """연막 시작 공용 로직 (권한 확인은 명령어 쪽에서만 — 버튼/팝업은 누구나).
