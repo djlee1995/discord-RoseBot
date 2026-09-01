@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import random
 import hashlib
 import tempfile
 import asyncio
@@ -153,13 +154,27 @@ THREAT_TEASES = {
 }
 
 
-def _threat_phrase(name: str, call_no: int) -> str:
+def _threat_phrase(guild_id: int, name: str, call_no: int) -> str:
     """위협 호출 문구. call_no는 1부터.
-    1회차는 기본 안내, 2회차부터 놀리기 버전이 있으면 순서대로 순환."""
+    1회차는 기본 안내, 2회차부터 놀리기 버전.
+    순서는 매 사이클마다 새로 섞되, 한 사이클 안에서 10개가 한 번씩 모두 나옴."""
     teases = THREAT_TEASES.get(name.strip())
-    if teases and call_no >= 2:
-        return teases[(call_no - 2) % len(teases)]
-    return f"{name}{THREAT_SUFFIX}"
+    if not teases or call_no < 2:
+        return f"{name}{THREAT_SUFFIX}"
+
+    st = _smoke_state.get(guild_id)
+    bag = (st or {}).get("tease_bag") or []
+    if not bag:
+        bag = random.sample(teases, len(teases))     # 이번 사이클 순서 셔플
+        # 사이클이 넘어갈 때 같은 문구가 연속으로 나오지 않게
+        if st and st.get("tease_last") == bag[0] and len(bag) > 1:
+            bag[0], bag[-1] = bag[-1], bag[0]
+
+    phrase = bag.pop(0)
+    if st is not None:
+        st["tease_bag"] = bag
+        st["tease_last"] = phrase
+    return phrase
 
 
 def _is_owner_user_obj(user) -> bool:
@@ -221,11 +236,10 @@ def _panel_embed(guild_id: int) -> "discord.Embed":
     threat = st.get("threat")
     if threat:
         lines = [f"팔라딘: **{threat}**"]
-        if THREAT_TEASES.get(threat.strip()):
-            lines.append("1분마다 알림 (특별 버전 😈)")
-        else:
-            lines.append(f'1분마다 "{threat}{THREAT_SUFFIX}" 알림')
-        if not running:
+        if running and st.get("next_at"):
+            # 디스코드가 클라이언트에서 실시간으로 카운트다운해 줌
+            lines.append(f"다음 알림 <t:{int(st['next_at'])}:R>")
+        elif not running:
             lines.append("▶️ 시작하면 이어서 알립니다")
         return discord.Embed(
             title=f"🛡️ 위협 — {status}",
@@ -481,6 +495,8 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
             st = _smoke_state.get(guild_id)
             if st is not None:
                 st["next_turn"] = m
+                # 다음 알림 시각(유닉스) 저장 -> 상태판에서 실시간 카운트다운 표시
+                st["next_at"] = time.time() + max(0.0, base - (loop.time() - t0))
                 # 상태판 갱신 (지금 연막/다음 차례 표시)
                 asyncio.create_task(_refresh_panel(guild_id))
 
@@ -488,7 +504,7 @@ async def _smoke_loop(bot, ctx, names, ffmpeg_bin: str, stop: asyncio.Event,
             if threat_name:
                 if not await sleep_until(base):
                     break
-                await _speak(voice_client, _threat_phrase(threat_name, m), ffmpeg_bin)
+                await _speak(voice_client, _threat_phrase(guild_id, threat_name, m), ffmpeg_bin)
                 k = m
                 continue
 
