@@ -311,11 +311,11 @@ async def _start_play(ctx, bot, item, ffmpeg_bin: str, seek_seconds=0):
 async def play_next(ctx, bot, ffmpeg_bin: str):
     guild_id = ctx.guild.id
 
-    # 연막 사용 중(정지 포함, ##나가기 전까지)이면 음악 모듈은 아무것도 하지 않음
-    # (연막이 음악을 정지시킬 때 '곡 끝남->다음 곡/퇴장' 로직이 끼어드는 것 방지)
+    # 연막/위협 사용 중(정지 포함, 종료 전까지)이면 음악 모듈은 아무것도 하지 않음
+    # (타이머가 음악을 정지시킬 때 '곡 끝남->다음 곡/퇴장' 로직이 끼어드는 것 방지)
     try:
-        from smoke_module import _smoke_state
-        if guild_id in _smoke_state:
+        from bot_core import sessions
+        if guild_id in sessions:
             return
     except ImportError:
         pass
@@ -366,12 +366,12 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
             self.add_item(self.query_input)
 
         async def on_submit(self, interaction):
-            # 연막 사용 중엔 차단
+            # 연막/위협 사용 중엔 차단
             try:
-                from smoke_module import _smoke_state
-                if interaction.guild_id in _smoke_state:
+                from bot_core import sessions
+                if interaction.guild_id in sessions:
                     await interaction.response.send_message(
-                        "🚫 연막 사용 중에는 음악을 사용할 수 없습니다.", ephemeral=True
+                        "🚫 연막/위협 사용 중에는 음악을 사용할 수 없습니다.", ephemeral=True
                     )
                     return
             except ImportError:
@@ -452,10 +452,10 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
 
         async def interaction_check(self, interaction) -> bool:
             try:
-                from smoke_module import _smoke_state
-                if interaction.guild_id in _smoke_state:
+                from bot_core import sessions
+                if interaction.guild_id in sessions:
                     await interaction.response.send_message(
-                        "🚫 연막 사용 중에는 음악을 조작할 수 없습니다.", ephemeral=True
+                        "🚫 연막/위협 사용 중에는 음악을 조작할 수 없습니다.", ephemeral=True
                     )
                     return False
             except ImportError:
@@ -499,10 +499,10 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         async def btn_end(self, interaction, button):
             # 재생판이 그 자리에서 확인 화면으로 바뀜 (취소하면 재생판 복귀)
             try:
-                from smoke_module import _confirm_leave_factory
-                if _confirm_leave_factory is None:
+                from bot_ui import confirm_leave_factory
+                if confirm_leave_factory is None:
                     raise RuntimeError
-                confirm_embed, confirm_view = _confirm_leave_factory
+                confirm_embed, confirm_view = confirm_leave_factory
                 await interaction.response.edit_message(
                     embed=confirm_embed,
                     view=confirm_view(

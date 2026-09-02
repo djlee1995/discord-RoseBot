@@ -5,8 +5,11 @@ import subprocess
 import shutil
 import discord
 from discord.ext import commands
+import bot_core
 from music_module import setup_music
 from smoke_module import setup_smoke
+from threat_module import setup_threat
+from bot_ui import setup_ui
 
 import socket, os, random
 
@@ -132,11 +135,18 @@ intents.members = True  # 필요 없으면 False로 줄이세요
 
 bot = commands.Bot(command_prefix="##", intents=intents)
 
+# 공통 코어에 봇/ffmpeg 주입 (TTS 재생, 상태 관리 등에서 사용)
+bot_core.configure(bot, FFMPEG_BIN)
+
 # 음악 커맨드 등록 (FFMPEG/YTDLP 경로를 모듈에 전달)
 setup_music(bot, ffmpeg_bin=FFMPEG_BIN, ytdlp_bin=YTDLP_BIN)
 
-# 연막(스모크) 로테이션 타이머 커맨드 등록
+# 연막 / 위협 모드 등록
 setup_smoke(bot, ffmpeg_bin=FFMPEG_BIN)
+setup_threat(bot, ffmpeg_bin=FFMPEG_BIN)
+
+# 공통 UI (##입장, 모드 선택, 종료, DM 컨트롤) — 모드 등록 후에 호출
+setup_ui(bot, ffmpeg_bin=FFMPEG_BIN)
 
 # =========================
 # 이벤트 핸들러
