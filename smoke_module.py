@@ -25,7 +25,7 @@ import bot_core as core
 # =========================
 # 음성 문구
 # =========================
-SMOKE_MODE_PHRASE = "연막모드를 설정했습니다. 리프 알림 여부를 체크해주세요"
+SMOKE_MODE_PHRASE = "리프 알림 여부를 체크해주세요"
 REEF_ON_PHRASE = "리프 알림을 켰습니다. 담당자 순서를 입력해주세요"
 REEF_OFF_PHRASE = "리프 알림을 껐습니다. 담당자 순서를 입력해주세요"
 START_PHRASE = "연막 시작"

@@ -3,10 +3,10 @@
 =========================
 모드를 고르고 봇을 넣고 빼는 화면 흐름을 담당한다.
 
-  ##입장  →  [🚬 연막모드] [🛡️ 위협모드] [🎵 음악모드] [👋 종료]
-      🚬 연막모드 : 리프 알림 O/X → 담당자 입력 팝업 → 즉시 시작
-      🛡️ 위협모드 : 팔라딘 이름 팝업 → 즉시 시작
+  ##입장  →  [🎵 음악모드] [🛡️ 위협모드] [🚬 연막모드] [👋 종료]
       🎵 음악모드 : 검색어/유튜브 링크 팝업 → 재생
+      🛡️ 위협모드 : 팔라딘 이름 팝업 → 즉시 시작
+      🚬 연막모드 : 리프 알림 O/X → 담당자 입력 팝업 → 즉시 시작
       👋 종료     : 확인 화면 거쳐 봇 퇴장 (모든 상태 초기화)
 
   그 외
@@ -29,8 +29,8 @@ import threat_module
 # 연막/위협 사용 중 차단할 음악 명령어 (재생에 영향 주는 것들)
 MUSIC_CMDS = {"재생", "링크", "스킵", "일시정지", "재개", "정지"}
 
-GREET_PHRASE = "안녕하세요. 연막모드, 음악모드 중에 골라주세요"
-MUSIC_MODE_PHRASE = "음악모드를 설정했습니다. 노래 제목이나 링크를 입력해주세요"
+GREET_PHRASE = "안녕하세요. 원하시는 모드를 선택해주세요"
+MUSIC_MODE_PHRASE = "노래 제목이나 링크를 입력해주세요"
 
 
 def phrases():
@@ -153,19 +153,7 @@ class ModeSelectView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="연막모드", emoji="🚬", style=discord.ButtonStyle.secondary)
-    async def btn_smoke_mode(self, interaction, button):
-        await interaction.response.edit_message(
-            embed=smoke_module.reef_choice_embed(),
-            view=smoke_module.ReefChoiceView(),
-        )
-        core.speak_bg(interaction.guild, smoke_module.SMOKE_MODE_PHRASE)
-
-    @discord.ui.button(label="위협모드", emoji="🛡️", style=discord.ButtonStyle.secondary)
-    async def btn_threat_mode(self, interaction, button):
-        await interaction.response.send_modal(threat_module.ThreatModal())
-        core.speak_bg(interaction.guild, threat_module.THREAT_ASK_PHRASE)
-
+    # 버튼은 아래 정의 순서대로 배치됨: 음악 → 위협 → 연막 → 종료
     @discord.ui.button(label="음악모드", emoji="🎵", style=discord.ButtonStyle.primary)
     async def btn_music_mode(self, interaction, button):
         if interaction.guild_id in core.sessions:
@@ -184,6 +172,19 @@ class ModeSelectView(discord.ui.View):
             await interaction.response.send_message(
                 "⚠️ 음악 모듈이 준비되지 않았습니다.", ephemeral=True
             )
+
+    @discord.ui.button(label="위협모드", emoji="🛡️", style=discord.ButtonStyle.secondary)
+    async def btn_threat_mode(self, interaction, button):
+        await interaction.response.send_modal(threat_module.ThreatModal())
+        core.speak_bg(interaction.guild, threat_module.THREAT_ASK_PHRASE)
+
+    @discord.ui.button(label="연막모드", emoji="🚬", style=discord.ButtonStyle.secondary)
+    async def btn_smoke_mode(self, interaction, button):
+        await interaction.response.edit_message(
+            embed=smoke_module.reef_choice_embed(),
+            view=smoke_module.ReefChoiceView(),
+        )
+        core.speak_bg(interaction.guild, smoke_module.SMOKE_MODE_PHRASE)
 
     @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
     async def btn_end(self, interaction, button):
