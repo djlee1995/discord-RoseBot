@@ -134,6 +134,18 @@ async def ask_leave(interaction, restore):
     )
 
 
+async def back_to_modes(interaction):
+    """🔄 변경: 봇은 음성 채널에 그대로 두고 모드 선택 화면으로 돌아감.
+    (진행 중인 타이머만 정리 -> 다른 모드/다른 이름으로 바로 다시 시작 가능)"""
+    guild_id = interaction.guild_id
+    await core.cancel_timer(guild_id)
+    core.sessions.pop(guild_id, None)
+    core.ctrl_msg.pop(guild_id, None)   # 이 메시지가 곧 모드 선택 화면이 됨
+    await interaction.response.edit_message(
+        embed=mode_select_embed(), view=ModeSelectView()
+    )
+
+
 # music_module의 종료 버튼에서도 쓰도록 노출 (확인 임베드, 확인 뷰)
 confirm_leave_factory = (CONFIRM_EMBED, ConfirmLeaveView)
 

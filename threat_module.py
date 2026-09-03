@@ -190,9 +190,18 @@ class ThreatControlView(discord.ui.View):
         toggle.callback = self._on_toggle
         self.add_item(toggle)
 
+        change = discord.ui.Button(label="변경", emoji="🔄", style=discord.ButtonStyle.primary)
+        change.callback = self._on_change
+        self.add_item(change)
+
         end = discord.ui.Button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
         end.callback = self._on_end
         self.add_item(end)
+
+    async def _on_change(self, interaction):
+        # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (다른 팔라딘/다른 모드로 전환)
+        import bot_ui
+        await bot_ui.back_to_modes(interaction)
 
     async def _on_toggle(self, interaction):
         t0 = time.perf_counter()

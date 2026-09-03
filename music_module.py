@@ -495,6 +495,19 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
             await interaction.response.defer()   # 다음 곡이 시작되면 재생판이 자동 갱신됨
             vc.stop()
 
+        @discord.ui.button(label="변경", emoji="🔄", style=discord.ButtonStyle.primary, row=0)
+        async def btn_change(self, interaction, button):
+            # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (음악 정지 + 대기열 정리)
+            guild_id = interaction.guild_id
+            vc = self._vc(interaction)
+            queues[guild_id] = deque()
+            current_song.pop(guild_id, None)
+            player_msg.pop(guild_id, None)
+            if vc and (vc.is_playing() or vc.is_paused()):
+                vc.stop()
+            import bot_ui
+            await bot_ui.back_to_modes(interaction)
+
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger, row=0)
         async def btn_end(self, interaction, button):
             # 재생판이 그 자리에서 확인 화면으로 바뀜 (취소하면 재생판 복귀)

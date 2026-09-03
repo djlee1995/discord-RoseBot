@@ -277,6 +277,10 @@ class SmokeControlView(discord.ui.View):
         fwd.callback = self._on_forward
         self.add_item(fwd)
 
+        change = discord.ui.Button(label="변경", emoji="🔄", style=discord.ButtonStyle.primary)
+        change.callback = self._on_change
+        self.add_item(change)
+
         end = discord.ui.Button(label="종료", emoji="👋", style=discord.ButtonStyle.danger)
         end.callback = self._on_end
         self.add_item(end)
@@ -315,6 +319,11 @@ class SmokeControlView(discord.ui.View):
     async def _on_forward(self, interaction):
         t0 = time.perf_counter()
         await self._apply(interaction, core.step_core(interaction.guild_id, 1), t0, "앞으로")
+
+    async def _on_change(self, interaction):
+        # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (다른 담당자/다른 모드로 전환)
+        import bot_ui
+        await bot_ui.back_to_modes(interaction)
 
     async def _on_end(self, interaction):
         import bot_ui
