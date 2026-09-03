@@ -321,9 +321,12 @@ class SmokeControlView(discord.ui.View):
         await self._apply(interaction, core.step_core(interaction.guild_id, 1), t0, "앞으로")
 
     async def _on_change(self, interaction):
-        # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (다른 담당자/다른 모드로 전환)
+        # 확인 후, 봇은 채널에 그대로 두고 모드 선택으로 복귀
         import bot_ui
-        await bot_ui.back_to_modes(interaction)
+        await bot_ui.ask_change(
+            interaction,
+            lambda i: (core.panel_embed(i.guild_id), core.panel_view(i.guild_id)),
+        )
 
     async def _on_end(self, interaction):
         import bot_ui

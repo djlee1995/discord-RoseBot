@@ -199,9 +199,12 @@ class ThreatControlView(discord.ui.View):
         self.add_item(end)
 
     async def _on_change(self, interaction):
-        # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (다른 팔라딘/다른 모드로 전환)
+        # 확인 후, 봇은 채널에 그대로 두고 모드 선택으로 복귀
         import bot_ui
-        await bot_ui.back_to_modes(interaction)
+        await bot_ui.ask_change(
+            interaction,
+            lambda i: (core.panel_embed(i.guild_id), core.panel_view(i.guild_id)),
+        )
 
     async def _on_toggle(self, interaction):
         t0 = time.perf_counter()

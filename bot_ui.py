@@ -134,9 +134,40 @@ async def ask_leave(interaction, restore):
     )
 
 
-async def back_to_modes(interaction):
-    """🔄 변경: 봇은 음성 채널에 그대로 두고 모드 선택 화면으로 돌아감.
-    (진행 중인 타이머만 정리 -> 다른 모드/다른 이름으로 바로 다시 시작 가능)"""
+CHANGE_EMBED = discord.Embed(
+    title="🔄 모드를 변경할까요?",
+    description="지금 진행 중인 내용이 초기화됩니다.\n(봇은 음성 채널에 그대로 있습니다)",
+    color=core.COLOR_INFO,
+)
+
+
+class ConfirmChangeView(discord.ui.View):
+    """변경 확인: 패널 메시지가 그 자리에서 확인 화면으로 바뀜 (O/X 방식).
+    restore   : 취소 시 원래 패널로 되돌리는 함수 interaction -> (embed, view)
+    on_confirm: 변경 확정 시 먼저 실행할 정리 작업 (음악 대기열 비우기 등)"""
+    def __init__(self, restore, on_confirm=None):
+        super().__init__(timeout=None)
+        self.restore = restore
+        self.on_confirm = on_confirm
+
+    @discord.ui.button(label="변경", emoji="🔄", style=discord.ButtonStyle.primary)
+    async def btn_yes(self, interaction, button):
+        if self.on_confirm is not None:
+            try:
+                self.on_confirm(interaction)
+            except Exception:
+                pass
+        await _do_change(interaction)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary)
+    async def btn_no(self, interaction, button):
+        embed, view = self.restore(interaction)
+        await interaction.response.edit_message(embed=embed, view=view)
+
+
+async def _do_change(interaction):
+    """실제 변경: 진행 중인 타이머/세션만 정리하고 모드 선택 화면으로 전환.
+    (봇은 음성 채널에 그대로 남음)"""
     guild_id = interaction.guild_id
     await core.cancel_timer(guild_id)
     core.sessions.pop(guild_id, None)
@@ -144,6 +175,18 @@ async def back_to_modes(interaction):
     await interaction.response.edit_message(
         embed=mode_select_embed(), view=ModeSelectView()
     )
+
+
+async def ask_change(interaction, restore, on_confirm=None):
+    """🔄 변경 버튼 -> 그 메시지가 확인 화면으로 바뀜 (취소하면 원래 패널로 복귀)."""
+    await interaction.response.edit_message(
+        embed=CHANGE_EMBED, view=ConfirmChangeView(restore, on_confirm)
+    )
+
+
+async def back_to_modes(interaction):
+    """확인 없이 바로 모드 선택으로 (내부용)."""
+    await _do_change(interaction)
 
 
 # music_module의 종료 버튼에서도 쓰도록 노출 (확인 임베드, 확인 뷰)

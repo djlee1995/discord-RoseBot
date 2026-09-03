@@ -497,16 +497,23 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
 
         @discord.ui.button(label="변경", emoji="🔄", style=discord.ButtonStyle.primary, row=0)
         async def btn_change(self, interaction, button):
-            # 봇은 채널에 그대로 두고 모드 선택으로 복귀 (음악 정지 + 대기열 정리)
-            guild_id = interaction.guild_id
-            vc = self._vc(interaction)
-            queues[guild_id] = deque()
-            current_song.pop(guild_id, None)
-            player_msg.pop(guild_id, None)
-            if vc and (vc.is_playing() or vc.is_paused()):
-                vc.stop()
+            # 확인 후, 봇은 채널에 그대로 두고 모드 선택으로 복귀
+            def _cleanup(i):
+                # 확정했을 때만 음악 정지 + 대기열 비우기
+                gid = i.guild_id
+                queues[gid] = deque()
+                current_song.pop(gid, None)
+                player_msg.pop(gid, None)
+                vc = get(bot.voice_clients, guild=i.guild)
+                if vc and (vc.is_playing() or vc.is_paused()):
+                    vc.stop()
+
             import bot_ui
-            await bot_ui.back_to_modes(interaction)
+            await bot_ui.ask_change(
+                interaction,
+                lambda i: (_player_embed(bot, i.guild), MusicControlView()),
+                on_confirm=_cleanup,
+            )
 
         @discord.ui.button(label="종료", emoji="👋", style=discord.ButtonStyle.danger, row=0)
         async def btn_end(self, interaction, button):
