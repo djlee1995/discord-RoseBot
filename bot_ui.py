@@ -29,6 +29,10 @@ import threat_module
 # 연막/위협 사용 중 차단할 음악 명령어 (재생에 영향 주는 것들)
 MUSIC_CMDS = {"재생", "링크", "스킵", "일시정지", "재개", "정지"}
 
+# 연막모드 버튼 표시 여부 (잠시 숨김 중 — True로 바꾸면 다시 나옴)
+# ※ 버튼만 숨긴 것이고 `##연막` 명령어는 그대로 동작함
+SHOW_SMOKE_MODE = False
+
 GREET_PHRASE = "안녕하세요. 원하시는 모드를 선택해주세요"
 MUSIC_MODE_PHRASE = "노래 제목이나 링크를 입력해주세요"
 
@@ -207,6 +211,11 @@ def mode_select_embed(title="🎛️ 모드 선택") -> discord.Embed:
 class ModeSelectView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
+        # 연막모드를 숨김 처리한 경우 해당 버튼만 제거
+        if not SHOW_SMOKE_MODE:
+            for child in list(self.children):
+                if getattr(child, "label", None) == "연막모드":
+                    self.remove_item(child)
 
     # 버튼은 아래 정의 순서대로 배치됨: 음악 → 위협 → 연막 → 종료
     @discord.ui.button(label="음악모드", emoji="🎵", style=discord.ButtonStyle.primary)
