@@ -54,7 +54,7 @@ def _player_embed(bot, guild) -> "discord.Embed":
         color = _COLOR_PAUSED if paused else _COLOR_PLAYING
         lines = [f"**{song['title']}**"]
         if song.get("seek_offset"):
-            lines[0] += f"  ({song['seek_offset']}초 지점부터)"
+            lines[0] += f"  ({format_position(song['seek_offset'])} 지점부터)"
         if q:
             lines.append("")
             lines.append(f"대기열 ({len(q)}곡)")
@@ -125,6 +125,55 @@ class _CtxShim:
 
     async def send(self, *args, **kwargs):
         return await self.channel.send(*args, **kwargs)
+
+
+def parse_position(text: str):
+    """사용자가 입력한 위치를 '초'로 변환. 못 알아보면 None.
+
+    지원 형식
+      1:30:00 / 90:00 / 1:30       시:분:초 · 분:초
+      1시간30분 / 2시간 / 90분 / 30초
+      5400                         숫자만 = 분 (90 -> 90분). '초' 단위는 '5400초'처럼 명시
+    """
+    s = (text or "").strip().lower().replace(" ", "")
+    if not s:
+        return None
+
+    # 1:30:00 / 90:00 형식
+    if ":" in s:
+        parts = s.split(":")
+        if len(parts) > 3 or not all(p.isdigit() for p in parts if p != ""):
+            return None
+        nums = [int(p or 0) for p in parts]
+        while len(nums) < 3:
+            nums.insert(0, 0)          # 1:30 -> 0:1:30 (분:초)
+        h, m, sec = nums
+        return h * 3600 + m * 60 + sec
+
+    # 1시간30분20초 형식 (단위 조합)
+    total, matched = 0, False
+    for value, unit in re.findall(r"(\d+)\s*(시간|분|초|h|m|s)", s):
+        matched = True
+        v = int(value)
+        total += v * 3600 if unit in ("시간", "h") else v * 60 if unit in ("분", "m") else v
+    if matched:
+        # 단위를 쓴 뒤 남은 글자가 있으면 오타로 간주
+        if re.sub(r"\d+\s*(시간|분|초|h|m|s)", "", s):
+            return None
+        return total
+
+    # 숫자만 -> 분으로 해석 (90 = 90분)
+    if s.isdigit():
+        return int(s) * 60
+    return None
+
+
+def format_position(seconds: int) -> str:
+    """초를 1:30:00 / 5:30 형태로."""
+    seconds = max(0, int(seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
 def _get_lock(guild_id: int) -> asyncio.Lock:
@@ -442,6 +491,59 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 await interaction.followup.send(f"⚠️ 오류 발생: {e}", ephemeral=True)
 
     # =========================
+    # 구간이동 팝업 (원하는 지점으로 바로 점프)
+    # =========================
+    class JumpModal(discord.ui.Modal):
+        def __init__(self):
+            super().__init__(title="구간 이동")
+            self.pos_input = discord.ui.TextInput(
+                label="이동할 위치",
+                placeholder="예: 1:30:00  ·  2시간  ·  90분  ·  90 (= 90분)",
+                required=True,
+                max_length=20,
+            )
+            self.add_item(self.pos_input)
+
+        async def on_submit(self, interaction):
+            guild_id = interaction.guild_id
+            raw = str(self.pos_input.value)
+            pos = parse_position(raw)
+            if pos is None:
+                await interaction.response.send_message(
+                    f"⚠️ '{raw}'를 알아듣지 못했어요.\n"
+                    "예) `1:30:00` · `2시간` · `90분` · `90`(=90분)",
+                    ephemeral=True,
+                )
+                return
+
+            vc = get(bot.voice_clients, guild=interaction.guild)
+            song = current_song.get(guild_id)
+            if not vc or not (vc.is_playing() or vc.is_paused()) or not song or not song.get("ctx"):
+                await interaction.response.send_message("재생 중인 곡이 없습니다.", ephemeral=True)
+                return
+
+            # 곡 길이를 넘으면 안내 (길이는 곡 시작 때 백그라운드로 캐싱됨)
+            duration = song.get("duration")
+            if duration is None:
+                duration = await get_duration(song["webpage_url"], ytdlp_bin)
+            if duration and pos >= duration:
+                await interaction.response.send_message(
+                    f"⚠️ 이 곡은 {format_position(duration)}까지예요. "
+                    f"({format_position(pos)}는 범위를 넘습니다)",
+                    ephemeral=True,
+                )
+                return
+
+            await interaction.response.defer()
+            item = {
+                "title": song["title"],
+                "stream_url": song["stream_url"],
+                "webpage_url": song["webpage_url"],
+            }
+            vc.stop()
+            await _start_play(song["ctx"], bot, item, ffmpeg_bin, seek_seconds=pos)
+
+    # =========================
     # 재생판 버튼 (누구나 사용 가능, 연막 중엔 차단)
     # 1줄: ➕ 추가 · ⏯️ 일시정지/재개 · ⏭️ 스킵 · 🛑 정지
     # 2줄: ⏪30 · ⏪10 · ⏩10 · ⏩30 (시크)
@@ -545,50 +647,12 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 )
                 await vc.disconnect()
 
-        async def _seek(self, interaction, delta: int):
-            guild_id = interaction.guild_id
-            vc = self._vc(interaction)
-            song = current_song.get(guild_id)
-            if not vc or not vc.is_playing() or not song or not song.get("ctx"):
+        @discord.ui.button(label="구간이동", emoji="⏱️", style=discord.ButtonStyle.secondary, row=1)
+        async def btn_jump(self, interaction, button):
+            if current_song.get(interaction.guild_id) is None:
                 await interaction.response.send_message("재생 중인 곡이 없습니다.", ephemeral=True)
                 return
-            await interaction.response.defer()
-
-            elapsed = int(asyncio.get_running_loop().time() - song["start_time"])
-            new_pos = max(0, song["seek_offset"] + elapsed + delta)
-
-            if delta > 0:
-                # 곡 길이는 곡 시작 때 백그라운드로 캐싱됨 -> 즉시 사용 (조회 지연 없음)
-                duration = song.get("duration")
-                if duration is None:
-                    duration = await get_duration(song["webpage_url"], ytdlp_bin)
-                if duration and new_pos >= duration:
-                    vc.stop()   # 곡 끝 -> 다음 곡
-                    return
-
-            item = {
-                "title": song["title"],
-                "stream_url": song["stream_url"],
-                "webpage_url": song["webpage_url"],
-            }
-            vc.stop()
-            await _start_play(song["ctx"], bot, item, ffmpeg_bin, seek_seconds=new_pos)
-
-        @discord.ui.button(label="30초", emoji="⏪", style=discord.ButtonStyle.secondary, row=1)
-        async def btn_rew30(self, interaction, button):
-            await self._seek(interaction, -30)
-
-        @discord.ui.button(label="10초", emoji="⏪", style=discord.ButtonStyle.secondary, row=1)
-        async def btn_rew10(self, interaction, button):
-            await self._seek(interaction, -10)
-
-        @discord.ui.button(label="10초", emoji="⏩", style=discord.ButtonStyle.secondary, row=1)
-        async def btn_ff10(self, interaction, button):
-            await self._seek(interaction, 10)
-
-        @discord.ui.button(label="30초", emoji="⏩", style=discord.ButtonStyle.secondary, row=1)
-        async def btn_ff30(self, interaction, button):
-            await self._seek(interaction, 30)
+            await interaction.response.send_modal(JumpModal())
 
     # 모듈 레벨 헬퍼/다른 모듈에서 사용할 수 있게 주입
     global _view_factory, _ytdlp_bin, _song_modal_factory
