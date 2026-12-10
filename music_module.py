@@ -497,8 +497,8 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         def __init__(self):
             super().__init__(title="구간 이동")
             self.pos_input = discord.ui.TextInput(
-                label="이동할 위치",
-                placeholder="예: 1:30:00  ·  2시간  ·  90분  ·  90 (= 90분)",
+                label="이동할 위치 (예: 1시간 / 20분 / 30초)",
+                placeholder="1시간20분30초  ·  20분  ·  30초  ·  1:20:30",
                 required=True,
                 max_length=20,
             )
@@ -511,7 +511,8 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
             if pos is None:
                 await interaction.response.send_message(
                     f"⚠️ '{raw}'를 알아듣지 못했어요.\n"
-                    "예) `1:30:00` · `2시간` · `90분` · `90`(=90분)",
+                    "예) `1시간` · `20분` · `30초` · `1시간20분30초` · `1:20:30`\n"
+                    "※ 단위 없이 숫자만 쓰면 **분**으로 인식해요 (`20` = 20분)",
                     ephemeral=True,
                 )
                 return
