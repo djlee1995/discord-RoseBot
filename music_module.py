@@ -495,10 +495,10 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
     # =========================
     class JumpModal(discord.ui.Modal):
         def __init__(self):
-            super().__init__(title="구간 이동")
+            super().__init__(title="구간 이동 (처음부터 기준)")
             self.pos_input = discord.ui.TextInput(
-                label="이동할 위치 (예: 1시간 / 20분 / 30초)",
-                placeholder="1시간20분30초  ·  20분  ·  30초  ·  1:20:30",
+                label="이동할 위치 (영상 처음부터 기준)",
+                placeholder="1시간  ·  20분  ·  30초  ·  1시간20분30초  ·  1:20:30",
                 required=True,
                 max_length=20,
             )
