@@ -1,5 +1,7 @@
 import os
 import sys
+import json
+import shlex
 import discord
 import asyncio
 import re
@@ -127,6 +129,30 @@ class _CtxShim:
         return await self.channel.send(*args, **kwargs)
 
 
+def _header_options(headers: dict) -> str:
+    """yt-dlp가 준 HTTP 헤더를 ffmpeg 옵션 문자열로 변환.
+
+    User-Agent는 전용 옵션(-user_agent)으로, 나머지는 -headers 로 넘긴다.
+    (대체 클라이언트로 받은 유튜브 주소는 해당 헤더가 있어야 403이 안 난다)
+    """
+    if not headers:
+        return ""
+
+    opts = []
+    extra = []
+    for key, value in headers.items():
+        if not value:
+            continue
+        if key.lower() == "user-agent":
+            opts.append(f"-user_agent {shlex.quote(value)}")
+        elif key.lower() in ("accept", "accept-language", "referer", "origin", "cookie"):
+            extra.append(f"{key}: {value}")
+
+    if extra:
+        opts.append("-headers " + shlex.quote("\r\n".join(extra) + "\r\n"))
+    return " ".join(opts)
+
+
 def parse_position(text: str):
     """사용자가 입력한 위치를 '초'로 변환. 못 알아보면 None.
 
@@ -209,6 +235,11 @@ async def get_stream_info(query: str, ytdlp_bin: str, allow_search: bool = True)
                 "--print", "url",
                 "--print", "title",
                 "--print", "original_url",
+                # 재생용 HTTP 헤더(User-Agent 등)도 같이 받아 ffmpeg에 그대로 전달.
+                # 유튜브가 데이터센터 IP를 막으면 yt-dlp가 대체 클라이언트
+                # (ANDROID_VR / VISIONOS 등)로 주소를 받는데, 그 주소는 해당
+                # 클라이언트의 헤더로 요청해야만 열려서 안 넘기면 403이 난다.
+                "--print", "%(http_headers)j",
                 *_cookie_args(),                   # cookies.txt 있으면 자동 사용
                 query
             ],
@@ -235,8 +266,19 @@ async def get_stream_info(query: str, ytdlp_bin: str, allow_search: bool = True)
     if len(lines) < 3:
         raise RuntimeError("yt-dlp 결과가 올바르지 않습니다.")
 
-    stream_url, title, original_url = lines
-    return stream_url, title, original_url
+    stream_url, title, original_url = lines[0], lines[1], lines[2]
+
+    # 4번째 줄 = 헤더 JSON (구버전 yt-dlp 등으로 없으면 빈 값)
+    headers = {}
+    if len(lines) >= 4:
+        try:
+            parsed = json.loads(lines[3])
+            if isinstance(parsed, dict):
+                headers = {str(k): str(v) for k, v in parsed.items()}
+        except Exception:
+            pass
+
+    return stream_url, title, original_url, headers
 
 async def get_duration(url: str, ytdlp_bin: str) -> int:
     """
@@ -297,6 +339,7 @@ async def _start_play(ctx, bot, item, ffmpeg_bin: str, seek_seconds=0):
         stream_url = item["stream_url"]
         title = item["title"]
         original_url = item["webpage_url"]
+        headers = item.get("headers") or {}
 
         voice_client = get(bot.voice_clients, guild=ctx.guild)
         if not voice_client or not voice_client.is_connected():
@@ -309,7 +352,9 @@ async def _start_play(ctx, bot, item, ffmpeg_bin: str, seek_seconds=0):
                 )
             asyncio.run_coroutine_threadsafe(play_next(ctx, bot, ffmpeg_bin), bot.loop)
 
-        before = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin"
+        # yt-dlp가 준 헤더를 먼저 넣어야 함 (-i 앞의 입력 옵션으로 적용)
+        before = _header_options(headers)
+        before += " -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin"
         if seek_seconds > 0:
             before += f" -ss {seek_seconds}"
 
@@ -334,6 +379,7 @@ async def _start_play(ctx, bot, item, ffmpeg_bin: str, seek_seconds=0):
             "title": title,
             "stream_url": stream_url,
             "webpage_url": original_url,
+            "headers": headers,          # 시크로 재시작할 때 다시 사용
             "start_time": asyncio.get_running_loop().time(),
             "seek_offset": seek_seconds,
             "ctx": ctx,                  # 버튼 시크 등에서 사용
@@ -455,7 +501,7 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 adopted = True
 
             try:
-                stream_url, title, original_url = await get_stream_info(
+                stream_url, title, original_url, headers = await get_stream_info(
                     query, ytdlp_bin, allow_search=True
                 )
                 item = {
@@ -463,6 +509,7 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                     "title": title,
                     "stream_url": stream_url,
                     "webpage_url": original_url,
+                    "headers": headers,
                 }
                 q = _get_queue(guild_id)
                 q.append(item)
@@ -540,6 +587,7 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
                 "title": song["title"],
                 "stream_url": song["stream_url"],
                 "webpage_url": song["webpage_url"],
+                "headers": song.get("headers"),
             }
             vc.stop()
             await _start_play(song["ctx"], bot, item, ffmpeg_bin, seek_seconds=pos)
@@ -670,13 +718,14 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         notice = await ctx.send(f"🔍 '{query}' 확인 중...")
 
         try:
-            stream_url, title, original_url = await get_stream_info(query, ytdlp_bin, allow_search=True)
+            stream_url, title, original_url, headers = await get_stream_info(query, ytdlp_bin, allow_search=True)
 
             item = {
                 "query": query,
                 "title": title,
                 "stream_url": stream_url,
                 "webpage_url": original_url,
+                "headers": headers,
             }
 
             q = _get_queue(ctx.guild.id)
@@ -706,13 +755,14 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         notice = await ctx.send("🔗 유튜브 링크 확인 중...")
 
         try:
-            stream_url, title, original_url = await get_stream_info(url, ytdlp_bin, allow_search=False)
+            stream_url, title, original_url, headers = await get_stream_info(url, ytdlp_bin, allow_search=False)
 
             item = {
                 "query": url,
                 "title": title,
                 "stream_url": stream_url,
                 "webpage_url": original_url,
+                "headers": headers,
             }
 
             q = _get_queue(ctx.guild.id)
@@ -810,7 +860,8 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         item = {
             "title": song["title"],
             "stream_url": song["stream_url"],
-            "webpage_url": song["webpage_url"]
+            "webpage_url": song["webpage_url"],
+            "headers": song.get("headers"),
         }
         await _start_play(ctx, bot, item, ffmpeg_bin, seek_seconds=new_pos)
         await ctx.send(f"⏩ {seconds}초 빨리감기 (현재 {new_pos}/{duration}초)")
@@ -841,7 +892,8 @@ def setup_music(bot, ffmpeg_bin: str, ytdlp_bin: str):
         item = {
             "title": song["title"],
             "stream_url": song["stream_url"],
-            "webpage_url": song["webpage_url"]
+            "webpage_url": song["webpage_url"],
+            "headers": song.get("headers"),
         }
         await _start_play(ctx, bot, item, ffmpeg_bin, seek_seconds=new_pos)
         await ctx.send(f"⏪ {seconds}초 되감기 (현재 {new_pos}/{duration}초)")
