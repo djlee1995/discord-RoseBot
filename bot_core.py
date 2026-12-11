@@ -243,11 +243,40 @@ async def connect_voice(bot, ctx):
         return None
     channel = ctx.author.voice.channel
     voice_client = get(bot.voice_clients, guild=ctx.guild)
-    if voice_client is None:
-        return await channel.connect(timeout=60, reconnect=False, self_deaf=False)
-    if voice_client.channel != channel:
-        await voice_client.move_to(channel)
-    return voice_client
+
+    if voice_client is not None:
+        if voice_client.channel != channel:
+            await voice_client.move_to(channel)
+        return voice_client
+
+    # 유령 상태 정리:
+    # 봇이 비정상 종료(재배포 등)되면 디스코드 쪽에는 아직 음성채널에 있는 것으로
+    # 남아, 새로 접속할 때 핸드셰이크가 1006으로 끊긴다. 먼저 떠난 뒤 접속한다.
+    try:
+        if ctx.guild.me and ctx.guild.me.voice is not None:
+            await ctx.guild.change_voice_state(channel=None)
+            await asyncio.sleep(1.5)
+    except Exception:
+        pass
+
+    # 1006(비정상 종료)은 일시적인 경우가 많아 한 번 더 시도
+    for attempt in range(2):
+        try:
+            return await channel.connect(timeout=60, reconnect=False, self_deaf=False)
+        except discord.errors.ConnectionClosed as e:
+            if attempt == 0:
+                print(f"[음성] 연결 실패(code={e.code}) → 정리 후 재시도")
+                try:
+                    await ctx.guild.change_voice_state(channel=None)
+                except Exception:
+                    pass
+                await asyncio.sleep(2)
+                continue
+            await ctx.send(
+                "⚠️ 음성 연결에 실패했습니다. 잠시 후 다시 시도해주세요.\n"
+                "계속 실패하면 음성채널의 봇을 우클릭 → 연결 끊기 후 다시 `##입장` 해보세요."
+            )
+            return None
 
 
 def voice_of(guild):
