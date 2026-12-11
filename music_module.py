@@ -221,7 +221,9 @@ async def get_stream_info(query: str, ytdlp_bin: str, allow_search: bool = True)
     if is_search:
         query = f"ytsearch1:{query}"
 
-    timeout_sec = 60 if is_search else 20  # ✅ 검색만 넉넉하게
+    # 유튜브 JS 챌린지를 Deno로 푸는 데 시간이 걸리고, 재생 중(ffmpeg)에는
+    # CPU를 나눠 쓰느라 더 느려진다. 클라우드 저사양에서도 되도록 넉넉하게.
+    timeout_sec = 180 if is_search else 120
 
     def _run():
         return subprocess.run(
@@ -248,15 +250,15 @@ async def get_stream_info(query: str, ytdlp_bin: str, allow_search: bool = True)
             timeout=timeout_sec
         )
 
-    # ✅ 1회 재시도(검색만)
-    for attempt in range(2 if is_search else 1):
-        try:
-            result = await asyncio.to_thread(_run)
-            break
-        except subprocess.TimeoutExpired:
-            if attempt == 0 and is_search:
-                continue
-            raise RuntimeError("yt-dlp 조회 시간이 너무 오래 걸립니다. 잠시 후 다시 시도하거나 링크로 요청해주세요.")
+    # 제한시간을 넉넉히 잡았으므로 재시도는 하지 않는다
+    # (재시도하면 실패 시 사용자가 두 배로 기다리게 됨)
+    try:
+        result = await asyncio.to_thread(_run)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            "조회가 너무 오래 걸립니다. 재생 중이라 서버가 바쁠 수 있어요.\n"
+            "잠시 후 다시 시도하거나, 검색어 대신 유튜브 링크로 넣어보세요."
+        )
 
     if result.returncode != 0:
         err = (result.stderr or "").strip()
@@ -291,7 +293,7 @@ async def get_duration(url: str, ytdlp_bin: str) -> int:
              "--print", "duration", url],
             capture_output=True,
             text=True,
-            timeout=15
+            timeout=90
         )
 
     try:
